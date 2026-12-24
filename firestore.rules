@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function familyPath(familyId) {
+      return /databases/$(database)/documents/families/$(familyId);
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function memberPath(familyId, uid) {
+      return /databases/$(database)/documents/families/$(familyId)/members/$(uid);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/familyInvites/$(code);
+    }
+
+    function isMember(familyId) {
+      return signedIn()
+        && exists(memberPath(familyId, request.auth.uid))
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.familyId == familyId;
+    }
+
+    function validInvite(familyId, code) {
+      return exists(invitePath(code))
+        && get(invitePath(code)).data.familyId == familyId
+        && get(invitePath(code)).data.active == true
+        && get(invitePath(code)).data.expiresAtMillis > request.time.toMillis()
+        && get(familyPath(familyId)).data.inviteCode == code;
+    }
+
+    function validGrocery(data) {
+      return data.keys().hasAll([
+          'name',
+          'quantity',
+          'isChecked',
+          'stockQuantity',
+          'lowStockThreshold',
+          'category',
+          'unit',
+          'purchaseDateMillis',
+          'expiryDateMillis',
+          'isOnShoppingList',
+          'isShoppingSuggestionDismissed'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'quantity',
+          'isChecked',
+          'stockQuantity',
+          'lowStockThreshold',
+          'category',
+          'unit',
+          'purchaseDateMillis',
+          'expiryDateMillis',
+          'isOnShoppingList',
+          'isShoppingSuggestionDismissed'
+        ])
+        && data.name is string
+        && data.name.size() > 0
+        && data.quantity is string
+        && data.category is string
+        && data.unit is string
+        && data.isChecked is bool
+        && data.isOnShoppingList is bool
+        && data.isShoppingSuggestionDismissed is bool
+        && data.lowStockThreshold is int
+        && data.lowStockThreshold >= 0
+        && (data.stockQuantity == null
+          || (data.stockQuantity is int && data.stockQuantity >= 0))
+        && (data.purchaseDateMillis == null || data.purchaseDateMillis is int)
+        && (data.expiryDateMillis == null || data.expiryDateMillis is int);
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['familyId'])
+        && request.resource.data.familyId is string
+        && existsAfter(familyPath(request.resource.data.familyId))
+        && existsAfter(memberPath(request.resource.data.familyId, uid))
+        && getAfter(memberPath(request.resource.data.familyId, uid)).data.uid == uid;
+
+      allow update, delete: if false;
+    }
+
+    match /families/{familyId} {
+      allow get: if isMember(familyId);
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'ownerUid',
+          'inviteCode',
+          'inviteExpiresAtMillis',
+          'createdAtMillis'
+        ])
+        && request.resource.data.keys().hasAll([
+          'name',
+          'ownerUid',
+          'inviteCode',
+          'inviteExpiresAtMillis',
+          'createdAtMillis'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.inviteCode is string
+        && existsAfter(userPath(request.auth.uid))
+        && getAfter(userPath(request.auth.uid)).data.familyId == familyId
+        && existsAfter(memberPath(familyId, request.auth.uid))
+        && getAfter(memberPath(familyId, request.auth.uid)).data.role == 'owner'
+        && existsAfter(invitePath(request.resource.data.inviteCode))
+        && getAfter(invitePath(request.resource.data.inviteCode)).data.familyId == familyId;
+
+      allow update: if isMember(familyId)
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'inviteCode',
+          'inviteExpiresAtMillis'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 60
+        && existsAfter(invitePath(request.resource.data.inviteCode))
+        && getAfter(invitePath(request.resource.data.inviteCode)).data.familyId == familyId;
+
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow get, list: if isMember(familyId);
+
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.displayName is string
+          && request.resource.data.keys().hasOnly([
+            'uid',
+            'displayName',
+            'email',
+            'role',
+            'joinedAtMillis',
+            'inviteCode'
+          ])
+          && request.resource.data.email is string
+          && request.resource.data.joinedAtMillis is int
+          && existsAfter(familyPath(familyId))
+          && existsAfter(userPath(uid))
+          && getAfter(userPath(uid)).data.familyId == familyId
+          && (
+            (
+              request.resource.data.role == 'owner'
+              && getAfter(familyPath(familyId)).data.ownerUid == uid
+            )
+            || (
+              request.resource.data.role == 'member'
+              && request.resource.data.inviteCode is string
+              && validInvite(familyId, request.resource.data.inviteCode)
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      match /groceries/{productId} {
+        allow read: if isMember(familyId);
+        allow create, update: if isMember(familyId)
+          && validGrocery(request.resource.data);
+        allow delete: if isMember(familyId);
+      }
+    }
+
+    match /familyInvites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'familyId',
+          'createdBy',
+          'active',
+          'expiresAtMillis',
+          'createdAtMillis'
+        ])
+        && request.resource.data.familyId is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.active == true
+        && request.resource.data.expiresAtMillis is int
+        && request.resource.data.expiresAtMillis > request.time.toMillis()
+        && existsAfter(memberPath(request.resource.data.familyId, request.auth.uid))
+        && getAfter(memberPath(request.resource.data.familyId, request.auth.uid)).data.role == 'owner'
+        && existsAfter(familyPath(request.resource.data.familyId))
+        && getAfter(familyPath(request.resource.data.familyId)).data.inviteCode == code;
+
+      allow update: if false;
+      allow delete: if signedIn()
+        && exists(memberPath(resource.data.familyId, request.auth.uid))
+        && get(familyPath(resource.data.familyId)).data.ownerUid == request.auth.uid;
+    }
+  }
+}
