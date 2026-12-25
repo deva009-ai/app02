@@ -28,6 +28,6 @@ jobs:
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
-        name: app-apk
-        path: "C:/Users/ELCOT/OneDrive/Desktop/APP/Common-Template/Source-Code"
+        name: app-debug
+        path: app/build/outputs/apk/debug/*.apk
         if-no-files-found: error
