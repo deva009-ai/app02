@@ -29,5 +29,5 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: app-apk
-        path: app/build/outputs/
+        path: "C:/Users/ELCOT/OneDrive/Desktop/APP/Common-Template/Source-Code"
         if-no-files-found: error
